@@ -39,7 +39,7 @@ Apple シリコンの Logic Pro はプラグインを別プロセスで動かす
 
 一覧に出るのは **Shizuku Tune** 1 つだけで、ARA に対応した DAW では自動で ARA として動きます。再生して取り込む必要はありません。
 
-1. 歌のトラックの**最初の FX** として差します（REAPER では 2 番目以降に差しても ARA になり、歌を解析できません）。
+1. 歌のトラックに差します（REAPER では、ほかの FX が先にあっても自動で先頭に入ります）。
 2. キーも推定するには、伴奏のトラックにも差します（差していないトラックはプラグインから見えません。補正されるのは歌だけです）。
 3. 画面で歌と伴奏のトラックを選び、**解析** を押します。
 4. 設定、トラックの選択、正解のファイルの場所、手直しはプロジェクトに保存され、開き直すと自動で解析し直します。
@@ -102,7 +102,7 @@ Captures are stored in `~/Library/Application Support/ShizukuTune/captures/`; th
 
 There is a single **Shizuku Tune** entry; ARA hosts use it as ARA automatically, so nothing has to be captured.
 
-1. Insert it as the **first FX** of the vocal track (in REAPER a later slot is still ARA but cannot analyse the vocal).
+1. Insert it on the vocal track (REAPER puts it first in the chain automatically, even when other FX are already there).
 2. For key detection insert it on the accompaniment track too (tracks without it are invisible to the plug-in; only the vocal is corrected).
 3. Choose the vocal and accompaniment tracks in the window and press **解析** (Analyse).
 4. Settings, track choices, reference file paths and hand edits are saved in the project; opening it analyses again automatically.
