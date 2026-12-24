@@ -6,12 +6,15 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   macos:
     name: macOS (universal, AU + VST3)
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
       - name: Install Ninja
@@ -22,12 +25,13 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
-      - uses: actions/upload-artifact@v4
+      - name: Package
+        run: packaging/package.sh build macOS-universal
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ShizukuTune-macOS-universal
-          path: |
-            build/ShizukuTune_artefacts/Release/AU/Shizuku Tune.component
-            build/ShizukuTune_artefacts/Release/VST3/Shizuku Tune.vst3
+          path: dist/*.zip
+          if-no-files-found: error
 
   windows:
     name: Windows ${{ matrix.arch }} (VST3)
@@ -41,11 +45,11 @@ jobs:
             runner: windows-11-arm
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           submodules: recursive
       - name: Set up MSVC
-        uses: ilammy/msvc-dev-cmd@v1
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
         with:
           arch: ${{ matrix.arch }}
       - name: Configure
@@ -54,8 +58,46 @@ jobs:
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
-      - uses: actions/upload-artifact@v4
+      - name: Check that no Visual C++ Redistributable is needed
+        shell: pwsh
+        run: |
+          $dll = Get-ChildItem "build/ShizukuTune_artefacts/Release/VST3/Shizuku Tune.vst3/Contents" -Recurse -File -Filter "*.vst3"
+          $deps = dumpbin /nologo /dependents $dll.FullName
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $deps
+          if ($deps -match "(?i)(msvcp|vcruntime|api-ms-win-crt)") { throw "the C++ runtime is not linked in" }
+      - name: Package
+        shell: bash
+        run: packaging/package.sh build Windows-${{ matrix.arch }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ShizukuTune-Windows-${{ matrix.arch }}-VST3
-          # The parent folder, so the archive contains the "Shizuku Tune.vst3" bundle folder itself.
-          path: build/ShizukuTune_artefacts/Release/VST3
+          name: ShizukuTune-Windows-${{ matrix.arch }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # Pushing a tag v<version> (the version in CMakeLists.txt) publishes the packages as a GitHub release.
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cd dist
+          for platform in macOS-universal Windows-x64 Windows-arm64; do
+            test -f "ShizukuTune-$version-$platform.zip"
+          done
+          sha256sum *.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" *.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Shizuku Tune $version" --notes-file ../packaging/RELEASE_NOTES.md

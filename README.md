@@ -11,6 +11,14 @@ It analyses the whole take first, then moves each note only as far as needed, ke
 
 歌のテイクを最初に通しで解析してから補正する、自然さ重視のピッチ補正プラグインです（macOS 用 Audio Unit / VST3、Windows 用 VST3）。
 
+### ダウンロード
+
+[最新のリリース](https://github.com/kojira/shizuku-tune/releases/latest)から、使う環境の zip をダウンロードします。入れ方は中の `INSTALL.txt` にあります。
+
+- macOS 11 以降（Apple シリコン / Intel）: `ShizukuTune-…-macOS-universal.zip`（Audio Unit と VST3。Apple の公証は受けていません）
+- Windows（ふつうの PC）: `ShizukuTune-…-Windows-x64.zip`
+- Windows（ARM64 の DAW）: `ShizukuTune-…-Windows-arm64.zip`
+
 ### できること
 
 - **伴奏からキーを推定**（転調にも対応）し、歌の音程（pYIN）と音の区切りを解析します。
@@ -48,8 +56,8 @@ macOS の REAPER 7.56 で、補正、書き出し、保存と開き直しを確�
 
 ### Windows（VST3）
 
-1. GitHub の [Actions](https://github.com/kojira/shizuku-tune/actions) で最新の成功した build を開き、成果物 `ShizukuTune-Windows-x64-VST3`（ARM64 ネイティブの DAW なら `ShizukuTune-Windows-arm64-VST3`）をダウンロードして展開します。
-2. 中の `Shizuku Tune.vst3` を `C:\Program Files\Common Files\VST3` に置き、DAW でプラグインを再スキャンします。
+1. 上の「ダウンロード」から zip を取って展開します。
+2. 中の `Shizuku Tune.vst3` をフォルダごと `C:\Program Files\Common Files\VST3` に置き、DAW でプラグインを再スキャンします。
 3. ARA を使わない DAW では、使い方は上の取り込み方式と同じです: 歌のトラックに差し、伴奏をサイドチェーンに入れて **取り込み** を押し、1 回再生します。
 4. ARA に対応した DAW（REAPER など）では自動で ARA として動くので、3 の代わりに上の「ARA に対応した DAW」の手順で使います。
 
@@ -73,6 +81,14 @@ Windows では Visual Studio 2022（C++）の開発者コマンドプロンプ�
 ---
 
 ## English
+
+### Download
+
+Get the zip for your system from the [latest release](https://github.com/kojira/shizuku-tune/releases/latest); `INSTALL.txt` inside explains where the files go.
+
+- macOS 11 or later (Apple silicon / Intel): `ShizukuTune-…-macOS-universal.zip` (Audio Unit and VST3, not notarised by Apple)
+- Windows (most PCs): `ShizukuTune-…-Windows-x64.zip`
+- Windows (ARM64-native DAWs): `ShizukuTune-…-Windows-arm64.zip`
 
 ### Features
 
@@ -111,8 +127,8 @@ Correction, rendering, saving and reopening are verified in REAPER 7.56 on macOS
 
 ### Windows (VST3)
 
-1. Open the latest successful `build` run under [Actions](https://github.com/kojira/shizuku-tune/actions) and download the `ShizukuTune-Windows-x64-VST3` artifact (`ShizukuTune-Windows-arm64-VST3` for ARM64-native DAWs).
-2. Put `Shizuku Tune.vst3` into `C:\Program Files\Common Files\VST3` and rescan plug-ins in the DAW.
+1. Get the zip from "Download" above and extract it.
+2. Put the whole `Shizuku Tune.vst3` folder into `C:\Program Files\Common Files\VST3` and rescan plug-ins in the DAW.
 3. In DAWs without ARA, use the capture mode as above: insert it on the vocal track, route the accompaniment to the side chain, press **取り込み** (Capture) and play once.
 4. ARA hosts (REAPER and others) use it as ARA automatically: follow "ARA hosts" above instead of step 3.
 
