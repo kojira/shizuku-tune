@@ -15,7 +15,8 @@ struct NoteWithKey
 {
     SungNote note;
     MusicalKey keyAtNote;     // local key (from the accompaniment) at the note's midpoint
-    int nearestScaleMidi = 0; // correction target: nearest note in that key's scale, or the reference note
+    int scaleMidi = 0;        // the note of that key's scale this one is taken to mean (see ScaleTargets.h)
+    int nearestScaleMidi = 0; // correction target: scaleMidi, or the reference note
     bool hasReferenceTarget = false; // nearestScaleMidi comes from a reference melody (see ReferenceMelody.h)
     bool largeReferenceShift = false; // reference target farther than the near limit (allowed by high confidence)
     bool referenceUnsure = false;     // a reference note was there but too far / too unsure: scale target kept, marked
@@ -46,6 +47,7 @@ struct SongAnalysis
     bool hasVocal = false;
     PitchTrack pitch;
     std::vector<NoteWithKey> notes;
+    double singingOffsetSemitones = 0.0; // how sharp (+) or flat (-) the voice is throughout (see ScaleTargets.h)
 };
 
 // Runs key detection on the accompaniment and pYIN + note segmentation on the vocal.

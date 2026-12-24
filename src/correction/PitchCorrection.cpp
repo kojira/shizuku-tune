@@ -1,6 +1,6 @@
 #include "PitchCorrection.h"
 
-#include "signalsmith-stretch.h"
+#include "PitchSynchronous.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,10 +12,8 @@ namespace shizuku
 namespace
 {
 constexpr double curveGridSeconds = 0.001;
-// Stretch block / interval (see renderCorrection); a processed region starts this long before the shift leaves 0
-// (plus the fade), so the blocks that see the first shift do not reach back into the fade-in.
-constexpr double stretchBlockSeconds = 0.07;
-constexpr double stretchIntervalSeconds = 0.0175;
+// A processed region starts this long (plus the fade) before the shift leaves 0, where its output is still the input.
+constexpr double regionLeadSeconds = 0.07;
 
 // Centred moving average with a window of (2 * radius + 1) samples.
 std::vector<double> boxSmooth (const std::vector<double>& values, int radius)
@@ -186,7 +184,7 @@ CorrectionCurve planCorrection (const SongAnalysis& analysis, const CorrectionSe
     // one shift to the next across their boundary.
     const double ramp = std::max (settings.rampSeconds, curveGridSeconds);
     const double fadeSeconds = std::max (settings.switchFadeSeconds, curveGridSeconds);
-    const double leadSeconds = stretchBlockSeconds + fadeSeconds;
+    const double leadSeconds = regionLeadSeconds + fadeSeconds;
     const double origin = std::max (0.0, notes.front().note.startSeconds - 4.0 * ramp - leadSeconds);
     const double end = notes.back().note.endSeconds + 4.0 * ramp + std::max (0.0, settings.maxProcessedTailSeconds) + 3.0 * fadeSeconds;
     const auto gridSize = (size_t) std::ceil ((end - origin) / curveGridSeconds) + 1;
@@ -281,7 +279,7 @@ CorrectionCurve planCorrection (const SongAnalysis& analysis, const CorrectionSe
     const auto smoothShift = boxSmooth (shift, radius);
 
     // Processed regions (see CorrectionSettings::switchQuietDb): wet 1 from leadSeconds before the shift leaves 0
-    // (where the output of a fresh Stretch is still the input) to a quiet point after it is back at 0, then a short
+    // (where the output is still the input) to a quiet point after it is back at 0, then a short
     // fade to the original. Never a mix of processed and original signal while the voice sounds.
     const auto frameDb = [&] (double t)
     {
@@ -368,76 +366,9 @@ CorrectionCurve planCorrection (const SongAnalysis& analysis, const CorrectionSe
     return curve;
 }
 
-namespace
-{
-// Renders [firstNeeded, lastNeeded) of the input with the curve into output (one processed region).
-void renderRegion (const std::vector<std::vector<float>>& input, std::vector<std::vector<float>>& output, double sampleRate,
-                   const CorrectionCurve& curve, double sampleZeroSeconds, double fundamentalHintHz, long firstNeeded, long lastNeeded)
-{
-    const int numChannels = (int) input.size();
-    const long length = (long) input[0].size();
-
-    // A fresh Stretch per region: its output at shift 0 is the input itself until the first shift.
-    signalsmith::stretch::SignalsmithStretch<float> stretch (12345);
-    stretch.configure (numChannels, (int) std::lround (stretchBlockSeconds * sampleRate), (int) std::lround (stretchIntervalSeconds * sampleRate));
-    stretch.setFormantBase (fundamentalHintHz > 0.0 ? (float) (fundamentalHintHz / sampleRate) : 0.0f);
-
-    const long inputLatency = stretch.inputLatency();
-    const long outputLatency = stretch.outputLatency();
-    const long totalLatency = inputLatency + outputLatency;
-    const long context = (long) stretch.blockSamples() + (long) stretch.intervalSamples();
-    const long start = std::max (0L, firstNeeded - context);
-    const long stop = std::min (length, lastNeeded + context);
-
-    // Input index i is read at processing step i + totalLatency of the output; feed zeros past the end.
-    constexpr long blockSize = 64;
-    std::vector<std::vector<float>> inBlock ((size_t) numChannels, std::vector<float> (blockSize)),
-        outBlock ((size_t) numChannels, std::vector<float> (blockSize));
-    std::vector<float*> inPointers, outPointers;
-    for (int c = 0; c < numChannels; ++c)
-    {
-        inPointers.push_back (inBlock[(size_t) c].data());
-        outPointers.push_back (outBlock[(size_t) c].data());
-    }
-
-    stretch.reset();
-    for (long position = start; position < stop + totalLatency; position += blockSize)
-    {
-        const long count = blockSize;
-        for (int c = 0; c < numChannels; ++c)
-            for (long i = 0; i < count; ++i)
-            {
-                const long index = position + i;
-                inBlock[(size_t) c][(size_t) i] = index < stop ? input[(size_t) c][(size_t) index] : 0.0f;
-            }
-
-        // Processing time is inputLatency behind the newest input sample.
-        const double processingSeconds = sampleZeroSeconds + (double) (position + count / 2 - inputLatency) / sampleRate;
-        stretch.setTransposeSemitones ((float) curve.shiftAt (processingSeconds));
-        stretch.setFormantFactor (1.0f, true); // keep the formants where they were
-        stretch.process (inPointers.data(), (int) count, outPointers.data(), (int) count);
-
-        for (long i = 0; i < count; ++i)
-        {
-            const long target = position + i - totalLatency;
-            if (target < firstNeeded || target >= lastNeeded)
-                continue;
-            const double wet = curve.wetAt (sampleZeroSeconds + (double) target / sampleRate);
-            if (wet <= 0.0)
-                continue;
-            for (int c = 0; c < numChannels; ++c)
-            {
-                const float dry = input[(size_t) c][(size_t) target];
-                output[(size_t) c][(size_t) target] = (float) (dry + (outBlock[(size_t) c][(size_t) i] - dry) * wet);
-            }
-        }
-    }
-}
-} // namespace
-
 std::vector<std::vector<float>> renderCorrection (const std::vector<std::vector<float>>& input, double sampleRate,
                                                   const CorrectionCurve& curve, double sampleZeroSeconds,
-                                                  double fundamentalHintHz)
+                                                  const PitchTrack& pitch)
 {
     auto output = input;
     if (input.empty() || input[0].empty() || curve.points.empty() || sampleRate <= 0.0)
@@ -445,7 +376,7 @@ std::vector<std::vector<float>> renderCorrection (const std::vector<std::vector<
 
     const long length = (long) input[0].size();
 
-    // Only process the stretch of input the curve touches (plus context for the STFT).
+    // Only process the stretch of input the curve touches.
     const long firstNeeded = std::max (0L, (long) std::floor ((curve.points.front().timeSeconds - sampleZeroSeconds) * sampleRate));
     const long lastNeeded = std::min (length, (long) std::ceil ((curve.points.back().timeSeconds - sampleZeroSeconds) * sampleRate) + 1);
     if (firstNeeded >= lastNeeded)
@@ -472,7 +403,7 @@ std::vector<std::vector<float>> renderCorrection (const std::vector<std::vector<
         p = q + 1;
     }
     for (const auto& [regionFirst, regionLast] : regions)
-        renderRegion (input, output, sampleRate, curve, sampleZeroSeconds, fundamentalHintHz, regionFirst, regionLast);
+        renderPitchSynchronous (input, output, sampleRate, pitch, curve, sampleZeroSeconds, regionFirst, regionLast);
     return output;
 }
 
@@ -523,7 +454,7 @@ std::vector<TimeSpan> changedSpans (const CorrectionCurve& previous, const Corre
 
 EditedRender renderEditedSpans (const std::vector<std::vector<float>>& input, double sampleRate, const CorrectionCurve& baseCurve,
                                 const std::vector<std::vector<float>>& baseOutput, const CorrectionCurve& editedCurve,
-                                double sampleZeroSeconds, double fundamentalHintHz, const EditedRender* previous,
+                                double sampleZeroSeconds, const PitchTrack& pitch, const EditedRender* previous,
                                 const CorrectionCurve* previousCurve)
 {
     EditedRender result;
@@ -564,25 +495,12 @@ EditedRender renderEditedSpans (const std::vector<std::vector<float>>& input, do
         for (const auto& point : editedCurve.points)
             if (point.timeSeconds >= span.startSeconds && point.timeSeconds <= span.endSeconds)
                 part.points.push_back (point);
-        const auto rendered = renderCorrection (input, sampleRate, part, sampleZeroSeconds, fundamentalHintHz);
+        const auto rendered = renderCorrection (input, sampleRate, part, sampleZeroSeconds, pitch);
         for (size_t c = 0; c < input.size(); ++c)
             std::copy (rendered[c].begin() + first, rendered[c].begin() + last, result.output[c].begin() + first);
         result.renderedSpans.push_back (span);
     }
     return result;
-}
-
-double medianVoicedFrequency (const PitchTrack& track)
-{
-    std::vector<double> values;
-    for (const auto& frame : track.frames)
-        if (frame.voiced)
-            values.push_back (frame.frequencyHz);
-    if (values.empty())
-        return 0.0;
-    const auto middle = values.begin() + (long) (values.size() / 2);
-    std::nth_element (values.begin(), middle, values.end());
-    return *middle;
 }
 
 std::vector<double> correctedPitchMidi (const PitchTrack& track, const CorrectionCurve& curve)

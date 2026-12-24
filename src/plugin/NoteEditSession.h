@@ -67,7 +67,7 @@ struct LayeredRender
 // Renders input (sample 0 at analysis time sampleZeroSeconds) with automaticCurve, then the edited spans of
 // editedCurve. previous (optional, for the same input): its automatic render is reused when made with the same
 // automaticCurve object, and its unchanged edited spans are copied. The output equals shizuku-correct --edits.
-LayeredRender renderLayered (const std::vector<std::vector<float>>& input, double sampleRate, double sampleZeroSeconds, double fundamentalHintHz,
+LayeredRender renderLayered (const std::vector<std::vector<float>>& input, double sampleRate, double sampleZeroSeconds, const PitchTrack& pitch,
                              std::shared_ptr<const CorrectionCurve> automaticCurve, std::shared_ptr<const CorrectionCurve> editedCurve,
                              const LayeredRender* previous);
 

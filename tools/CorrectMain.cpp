@@ -92,13 +92,12 @@ int main (int argc, char** argv)
         }
         // With edits: the automatic render, with only the spans around edited notes rendered again (as the check
         // page's edit session does), so every other note is bit-identical to the automatic correction.
-        const double fundamentalHintHz = shizuku::medianVoicedFrequency (analysis.pitch);
         const auto automaticCurve = shizuku::planCorrection (analysis, settings);
-        auto corrected = shizuku::renderCorrection (prepared.vocal.channels, prepared.vocal.sampleRate, automaticCurve, 0.0, fundamentalHintHz);
+        auto corrected = shizuku::renderCorrection (prepared.vocal.channels, prepared.vocal.sampleRate, automaticCurve, 0.0, analysis.pitch);
         const auto curve = anyEdits ? shizuku::planCorrection (edited.analysis, settings, edited.overrides) : automaticCurve;
         if (anyEdits)
             corrected = shizuku::renderEditedSpans (prepared.vocal.channels, prepared.vocal.sampleRate, automaticCurve, corrected, curve, 0.0,
-                                                    fundamentalHintHz)
+                                                    analysis.pitch)
                             .output;
         shizuku::writeWavFloat32 (argv[3], corrected, prepared.vocal.sampleRate);
         std::printf ("%s", shizuku::tools::describeSummary (edited.analysis, curve, settings, argv[3]).c_str());

@@ -36,7 +36,6 @@ struct Session
 {
     std::optional<tools::PreparedCorrection> prepared;
     CorrectionSettings settings;
-    double fundamentalHintHz = 0.0;
     CorrectionCurve automaticCurve;
     std::vector<std::vector<float>> baseOutput;
     bool baseMatches = false;
@@ -88,10 +87,9 @@ std::string load (Session& session, const Json& command)
     session.prepared.reset();
     session.prepared = tools::prepareCorrection (command.textOr ("vocal", ""), command.textOr ("accompaniment", "-"), references, -2, -1.0, true);
     const auto& prepared = *session.prepared;
-    session.fundamentalHintHz = medianVoicedFrequency (prepared.analysis.pitch);
     session.automaticCurve = planCorrection (prepared.analysis, session.settings);
     const auto automatic = renderCorrection (prepared.vocal.channels, prepared.vocal.sampleRate, session.automaticCurve, 0.0,
-                                             session.fundamentalHintHz);
+                                             session.prepared->analysis.pitch);
     const auto basePath = command.textOr ("base", "");
     if (basePath.empty())
     {
@@ -128,7 +126,7 @@ std::string render (Session& session, const Json& command)
     const auto edited = tools::applyEdits (prepared, edits);
     const auto curve = planCorrection (edited.analysis, session.settings, edited.overrides);
     auto result = std::make_unique<EditedRender> (renderEditedSpans (prepared.vocal.channels, prepared.vocal.sampleRate, session.automaticCurve,
-                                                                      session.baseOutput, curve, 0.0, session.fundamentalHintHz,
+                                                                      session.baseOutput, curve, 0.0, session.prepared->analysis.pitch,
                                                                       session.previous.get(), session.previous ? &session.previousCurve : nullptr));
     const double renderSeconds = secondsSince (start);
 

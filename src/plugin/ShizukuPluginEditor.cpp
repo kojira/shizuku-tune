@@ -38,12 +38,12 @@ public:
         stopThread (2000);
     }
 
-    // audio: the note's input audio (with some context); shiftSemitones applied between fadeIn / fadeOut seconds.
-    void request (AuditionAudio audio, double shiftSemitones, double hintHz)
+    // audio: the note's input audio, starting at startSeconds of the analysis whose pitch track is given.
+    void request (AuditionAudio audio, double shiftSemitones, double startSeconds, std::shared_ptr<const TrackAnalysisResult> analysed)
     {
         {
             const std::scoped_lock lock (mutex);
-            pending = Request { std::move (audio), shiftSemitones, hintHz, ++serial };
+            pending = Request { std::move (audio), shiftSemitones, startSeconds, std::move (analysed), ++serial };
             hasPending = true;
         }
         notify();
@@ -64,7 +64,8 @@ private:
     struct Request
     {
         AuditionAudio audio;
-        double shift = 0.0, hint = 0.0;
+        double shift = 0.0, start = 0.0;
+        std::shared_ptr<const TrackAnalysisResult> analysed;
         int serial = 0;
     };
 
@@ -88,10 +89,10 @@ private:
             }
             const double seconds = job.audio.channels.empty() ? 0.0 : (double) job.audio.channels[0].size() / job.audio.sampleRate;
             CorrectionCurve curve;
-            curve.points = { { 0.0, job.shift, 1.0 }, { seconds, job.shift, 1.0 } };
+            curve.points = { { job.start, job.shift, 1.0 }, { job.start + seconds, job.shift, 1.0 } };
             AuditionAudio rendered;
             rendered.sampleRate = job.audio.sampleRate;
-            rendered.channels = renderCorrection (job.audio.channels, job.audio.sampleRate, curve, 0.0, job.hint);
+            rendered.channels = renderCorrection (job.audio.channels, job.audio.sampleRate, curve, job.start, job.analysed->analysis.pitch);
             const std::scoped_lock lock (mutex);
             result = std::move (rendered);
             resultSerial = job.serial;
@@ -389,7 +390,7 @@ void ShizukuPluginEditor::previewNoteAt (size_t note, int semitones)
     AuditionAudio audio;
     if (! model->getAuditionAudio (span.getStart(), span.getStart() + jmin (dragPreviewSeconds, span.getLength()), false, audio))
         return;
-    previewRenderer->request (std::move (audio), targetMidi - (*targets)[note].note.centreMidi, medianVoicedFrequency (result->analysis.pitch));
+    previewRenderer->request (std::move (audio), targetMidi - (*targets)[note].note.centreMidi, span.getStart() - result->timelineStartSeconds, result);
 }
 
 ShizukuPluginEditor::~ShizukuPluginEditor()

@@ -121,7 +121,7 @@ EditedCorrection planEditedCorrection (const ReferenceTargets& targets, const Co
     return result;
 }
 
-LayeredRender renderLayered (const std::vector<std::vector<float>>& input, double sampleRate, double sampleZeroSeconds, double fundamentalHintHz,
+LayeredRender renderLayered (const std::vector<std::vector<float>>& input, double sampleRate, double sampleZeroSeconds, const PitchTrack& pitch,
                              std::shared_ptr<const CorrectionCurve> automaticCurve, std::shared_ptr<const CorrectionCurve> editedCurve,
                              const LayeredRender* previous)
 {
@@ -131,12 +131,12 @@ LayeredRender renderLayered (const std::vector<std::vector<float>>& input, doubl
     const bool sameBase = previous != nullptr && previous->automaticCurve == automaticCurve && previous->automatic != nullptr;
     result.automatic = sameBase ? previous->automatic
                                 : std::make_shared<const std::vector<std::vector<float>>> (
-                                      renderCorrection (input, sampleRate, *automaticCurve, sampleZeroSeconds, fundamentalHintHz));
+                                      renderCorrection (input, sampleRate, *automaticCurve, sampleZeroSeconds, pitch));
     if (result.editedCurve == automaticCurve)
         return result;
     const bool reuse = sameBase && previous->edited != nullptr;
     result.edited = std::make_shared<const EditedRender> (renderEditedSpans (input, sampleRate, *automaticCurve, *result.automatic, *result.editedCurve,
-                                                                             sampleZeroSeconds, fundamentalHintHz,
+                                                                             sampleZeroSeconds, pitch,
                                                                              reuse ? previous->edited.get() : nullptr,
                                                                              reuse ? previous->editedCurve.get() : nullptr));
     return result;

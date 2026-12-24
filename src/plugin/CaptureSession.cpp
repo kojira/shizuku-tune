@@ -658,7 +658,7 @@ void CaptureSession::startRender()
     state = State::analysing; // the previous corrected vocal keeps playing until the new one is published
     const auto audio = captured;
     const auto directory = captureDirectory();
-    const auto hint = medianVoicedFrequency (referenceTargets->analysis.pitch);
+    const auto targetsForRender = referenceTargets; // keeps the pitch alive while the job runs
     const auto key = renderKey (correctionSettings, referenceChoice, references.getPaths(), getNoteEdits());
     const auto automaticCurve = automaticCorrection;
     const auto editedCurve = edited.curve;
@@ -667,9 +667,9 @@ void CaptureSession::startRender()
     auto layered = std::make_shared<std::shared_ptr<const LayeredRender>>();
     jobs.push_back (std::make_unique<Job> (
         generation,
-        [audio, automaticCurve, editedCurve, previous, hint, directory, rendered, layered]
+        [audio, automaticCurve, editedCurve, previous, targetsForRender, directory, rendered, layered]
         {
-            auto render = std::make_shared<const LayeredRender> (renderLayered (audio->vocal, audio->sampleRate, 0.0, hint, automaticCurve, editedCurve,
+            auto render = std::make_shared<const LayeredRender> (renderLayered (audio->vocal, audio->sampleRate, 0.0, targetsForRender->analysis.pitch, automaticCurve, editedCurve,
                                                                                 previous.get()));
             auto data = std::make_shared<CapturePlayback>();
             data->sampleRate = audio->sampleRate;

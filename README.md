@@ -77,7 +77,7 @@ Windows では Visual Studio 2022（C++）の開発者コマンドプロンプ�
 ### Features
 
 - **Key from the accompaniment** (chroma + Krumhansl–Kessler profiles, modulation-aware sections), **pitch** with pYIN, and note segmentation.
-- **Gentle per-note correction**: only a note's centre is moved; vibrato, scoops, falls and connections stay. Formants are preserved (Signalsmith Stretch).
+- **Gentle per-note correction**: only a note's centre is moved; vibrato, scoops, falls and connections stay. The voice is moved pulse by pulse, so formants are preserved.
 - **Reference melodies**: Synthesizer V `.svp`, MIDI `.mid` or a guide `.wav`. Per sung phrase the best-matching candidate is chosen (any octave, also shifted by whole beats for call-and-response). Where a reference exists, the sung line is aligned to its notes and corrected along a target pitch curve, so notes the singer never quite reaches are pulled onto the target while vibrato stays.
 - **Strength / threshold** controls.
 - **Hand edits in the plug-in window**: drag a note box up / down by semitones; click a note for a panel with its sung pitch, automatic and current target, a pitch entry (`D5 +3`, ±1 cent), semitone up / down, keep (no correction), back to automatic, split here, join with the previous / next note. Cmd (Ctrl on Windows) + click adds / removes a note, Shift + click selects the notes in between, dragging on empty space selects a range; dragging any selected note moves all of them (the panel acts on all of them too). Undo / redo with Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z. Only the spans around edited notes are rendered again, in the background.
@@ -156,13 +156,13 @@ cmake --build build-analysis && (cd build-analysis && ctest --output-on-failure)
 ### Layout
 
 - `src/analysis/` — JUCE-free analysis: key detection, pYIN pitch tracking, note segmentation, tempo, reference melodies (`.svp` / `.mid` / guide `.wav`) and their per-phrase selection and alignment.
-- `src/correction/` — correction planning (per-note shifts, target pitch curves, connections) and rendering with Signalsmith Stretch; hand edits.
+- `src/correction/` — correction planning (per-note shifts, target pitch curves, connections) and pitch-synchronous rendering; hand edits.
 - `src/plugin/` — the plug-in (Audio Unit / VST3): ARA document controller and playback renderer, capture mode (`CaptureSession`), editor and pitch view.
 - `tools/`, `tests/` — command-line tools and tests.
-- `external/` — JUCE (submodule, `8.0.17-security`), ARA SDK (`releases/2.3.0`, ARA_API and ARA_Library), Signalsmith Stretch (`1.4.0`) and Linear (`0.6.4`) (submodules).
+- `external/` — JUCE (submodule, `8.0.17-security`) and ARA SDK (`releases/2.3.0`, ARA_API and ARA_Library) (submodules).
 
 ### Licence
 
 Shizuku Tune is licensed under the **GNU Affero General Public License v3.0** (see `LICENSE`), as required by its use of JUCE under the AGPLv3.
-Third-party components keep their own licences: JUCE (AGPLv3 / commercial), ARA SDK (Apache 2.0, `external/ARA_SDK/*/LICENSE.txt`), Signalsmith Stretch and Linear (MIT).
+Third-party components keep their own licences: JUCE (AGPLv3 / commercial), ARA SDK (Apache 2.0, `external/ARA_SDK/*/LICENSE.txt`).
 ARA is a trademark of Celemony Software GmbH. Logic Pro and Audio Units are trademarks of Apple Inc.

@@ -140,7 +140,7 @@ private:
     juce::ARARegionSequence* findTrack (const juce::var& description);
     void updateBusy();
 
-    static std::vector<RegionResult> renderRegions (const std::vector<RegionTask>& tasks, double fundamentalHintHz,
+    static std::vector<RegionResult> renderRegions (const std::vector<RegionTask>& tasks, const PitchTrack& pitch,
                                                     const std::shared_ptr<const CorrectionCurve>& automaticCurve,
                                                     const std::shared_ptr<const CorrectionCurve>& curve,
                                                     const std::function<bool()>& shouldExit);

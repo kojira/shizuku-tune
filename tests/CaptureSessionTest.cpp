@@ -239,7 +239,7 @@ std::vector<float> expectedCorrection (const std::vector<float>& vocal, const st
 {
     const auto analysis = analyseSong (vocal, sampleRate, accompaniment, accompaniment.empty() ? 0.0 : sampleRate);
     const auto curve = planCorrection (analysis, CorrectionSettings {});
-    return renderCorrection ({ vocal, vocal }, sampleRate, curve, 0.0, medianVoicedFrequency (analysis.pitch))[0];
+    return renderCorrection ({ vocal, vocal }, sampleRate, curve, 0.0, analysis.pitch)[0];
 }
 
 double maxDifference (const std::vector<float>& a, const std::vector<float>& b, size_t offsetInB = 0)
@@ -298,11 +298,11 @@ EditedExpectation expectedEditedCorrection (const Song& song, const NoteEditDocu
     const auto document = loadNoteEdits (path ("edits.json")); // through the file, as shizuku-correct --edits reads it
     const auto edited = tools::applyEdits (prepared, document);
     const CorrectionSettings settings;
-    const double hint = medianVoicedFrequency (prepared.analysis.pitch);
+    const auto& pitch = prepared.analysis.pitch;
     const auto automaticCurve = planCorrection (prepared.analysis, settings);
-    const auto automatic = renderCorrection (prepared.vocal.channels, sampleRate, automaticCurve, 0.0, hint);
+    const auto automatic = renderCorrection (prepared.vocal.channels, sampleRate, automaticCurve, 0.0, pitch);
     const auto curve = planCorrection (edited.analysis, settings, edited.overrides);
-    auto render = renderEditedSpans (prepared.vocal.channels, sampleRate, automaticCurve, automatic, curve, 0.0, hint);
+    auto render = renderEditedSpans (prepared.vocal.channels, sampleRate, automaticCurve, automatic, curve, 0.0, pitch);
     directory.deleteRecursively();
     return { render.output[0], render.spans };
 }
@@ -445,7 +445,7 @@ int main (int argc, char** argv)
         const auto half = host.play (song, 0, length);
         const auto analysis = analyseSong (song.vocal, sampleRate, song.accompaniment, sampleRate);
         const auto halfExpected = renderCorrection ({ song.vocal, song.vocal }, sampleRate, planCorrection (analysis, settings), 0.0,
-                                                    medianVoicedFrequency (analysis.pitch))[0];
+                                                    analysis.pitch)[0];
         check (maxDifference (half, halfExpected) < 1.0e-6, "strength 50% re-rendered like shizuku-correct --strength 50");
         settings.strength = 1.0;
         session.setCorrectionSettings (settings);
@@ -491,7 +491,7 @@ int main (int argc, char** argv)
         const auto prepared = tools::prepareCorrection (path ("vocal.wav"), path ("accompaniment.wav"), { tools::parseReferenceArgument (path ("guide.wav")) },
                                                         -2, -1.0, false);
         const auto curve = planCorrection (prepared.analysis, CorrectionSettings {});
-        const auto cli = renderCorrection (prepared.vocal.channels, sampleRate, curve, 0.0, medianVoicedFrequency (prepared.analysis.pitch))[0];
+        const auto cli = renderCorrection (prepared.vocal.channels, sampleRate, curve, 0.0, prepared.analysis.pitch)[0];
         size_t referenceNotes = 0;
         for (const auto& entry : prepared.analysis.notes)
             referenceNotes += entry.hasReferenceTarget ? 1 : 0;
