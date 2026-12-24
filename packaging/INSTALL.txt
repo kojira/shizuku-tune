@@ -1,0 +1,35 @@
+Shizuku Tune
+https://github.com/kojira/shizuku-tune
+
+[日本語]
+macOS (11 以降、Apple シリコン / Intel)
+  1. DAW を終了します。
+  2. "Shizuku Tune.component"（Logic Pro など Audio Unit 用）を ~/Library/Audio/Plug-Ins/Components/ に、
+     "Shizuku Tune.vst3"（REAPER など VST3 用）を ~/Library/Audio/Plug-Ins/VST3/ に置きます。使う方だけで構いません。
+  3. Apple の公証を受けていないため、macOS に止められることがあります。その場合はターミナルで、置いた方について次を実行します。
+       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Shizuku Tune.component"
+       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Shizuku Tune.vst3"
+  4. DAW を起動します。
+
+Windows (x64 / ARM64)
+  1. DAW を終了します。
+  2. "Shizuku Tune.vst3" をフォルダごと C:\Program Files\Common Files\VST3 に置きます。
+  3. DAW を起動し、プラグインを再スキャンします。
+
+[English]
+macOS (11 or later, Apple silicon / Intel)
+  1. Quit the DAW.
+  2. Put "Shizuku Tune.component" (Audio Unit, for Logic Pro etc.) into ~/Library/Audio/Plug-Ins/Components/ and/or
+     "Shizuku Tune.vst3" (VST3, for REAPER etc.) into ~/Library/Audio/Plug-Ins/VST3/.
+  3. The plug-ins are not notarised by Apple, so macOS may block them. If it does, run this for the ones you installed:
+       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Shizuku Tune.component"
+       xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Shizuku Tune.vst3"
+  4. Start the DAW.
+
+Windows (x64 / ARM64)
+  1. Quit the DAW.
+  2. Put the whole "Shizuku Tune.vst3" folder into C:\Program Files\Common Files\VST3.
+  3. Start the DAW and rescan plug-ins.
+
+Licence: GNU AGPL v3.0 (LICENSE.txt); third-party licences are in "licences".
+Source code of this version: https://github.com/kojira/shizuku-tune/releases
