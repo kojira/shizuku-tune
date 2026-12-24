@@ -232,6 +232,7 @@ public:
 
     JobStatus runJob() override
     {
+        const ScopeGuard published { [this] { --owner.unpublishedJobs; } };
         String error;
         LoadedSources newlyLoaded;
         if (readSources (toLoad, newlyLoaded, [this] { return shouldExit(); }, error))
@@ -254,7 +255,6 @@ public:
             }
         }
         errorText = error;
-        --owner.unpublishedJobs;
         finished = true;
         owner.triggerAsyncUpdate();
         return jobHasFinished;
@@ -313,16 +313,17 @@ public:
 
     JobStatus runJob() override
     {
-        const auto exit = [this] { return shouldExit(); };
+        const ScopeGuard published { [this] { --owner.unpublishedJobs; } };
+        const auto exit = [this] { return shouldExit() || cancelled.load(); };
         results = renderRegions (tasks, fundamentalHintHz, automaticCurve, curve, exit);
-        if (! shouldExit())
+        if (! exit())
             owner.publishCorrected (results);
-        --owner.unpublishedJobs;
         finished = true;
         owner.triggerAsyncUpdate();
         return jobHasFinished;
     }
 
+    std::atomic<bool> cancelled { false };
     std::atomic<bool> finished { false };
     std::shared_ptr<const CorrectionCurve> automaticCurve, curve;
     std::vector<RegionResult> results;
@@ -602,7 +603,7 @@ void ShizukuDocumentController::startRender()
     }
     if (correctionJob != nullptr)
     {
-        correctionJob->signalJobShouldExit();
+        correctionJob->cancelled = true; // not signalJobShouldExit: the pool drops a job that is still queued without running it
         correctionPending = true; // restarted when the running job finishes
         updateBusy();
         sendChangeMessage();
