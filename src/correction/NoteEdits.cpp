@@ -3,6 +3,7 @@
 #include "Json.h"
 #include "MusicTheory.h"
 #include "NoteSegmenter.h"
+#include "ScaleTargets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -162,7 +163,7 @@ std::vector<NoteWithKey> applyNoteStructure (const SongAnalysis& analysis, const
         NoteWithKey entry;
         entry.note = noteFromFrames (track, frameAt (from), frameAt (to));
         entry.keyAtNote = keyAtTime (analysis.key, 0.5 * (entry.note.startSeconds + entry.note.endSeconds));
-        entry.nearestScaleMidi = analysis.hasAccompaniment ? nearestScaleMidiNote (entry.keyAtNote, entry.note.centreMidi) : entry.note.nearestMidi;
+        entry.scaleMidi = entry.nearestScaleMidi = scaleTargetFor (analysis, entry);
         entry.alignedReferenceNote = -2;
         return entry;
     };

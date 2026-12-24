@@ -78,7 +78,7 @@ Summary runCase (const MusicalKey& key, double strengthPercent, double threshold
     settings.strength = strengthPercent / 100.0;
     settings.thresholdCents = thresholdCents;
     const auto curve = planCorrection (before, settings);
-    const auto corrected = renderCorrection ({ vocal }, sampleRate, curve, 0.0, medianVoicedFrequency (before.pitch))[0];
+    const auto corrected = renderCorrection ({ vocal }, sampleRate, curve, 0.0, before.pitch)[0];
     const auto after = PitchTracker().analyse (corrected, sampleRate);
 
     Summary summary;
@@ -246,7 +246,7 @@ int main()
         part (0.7, 1.3, 69);
         measureReach (analysis.notes, analysis.pitch);
         const auto curve = planCorrection (analysis, CorrectionSettings {});
-        const auto corrected = renderCorrection ({ tone }, sampleRate, curve, 0.0, 400.0)[0];
+        const auto corrected = renderCorrection ({ tone }, sampleRate, curve, 0.0, analysis.pitch)[0];
         const auto after = PitchTracker().analyse (corrected, sampleRate);
         // Reach before / after on the A4 part, and the vibrato kept on both parts.
         auto measured = analysis.notes;
@@ -284,8 +284,8 @@ int main()
 
     std::printf ("\nProcessed regions (no mix of processed and original signal while the voice sounds):\n");
     {
-        // Mixing Stretch's output with the input combs (a phaser-like sound), because the output keeps a phase offset
-        // to the input after a shift. Fade-outs (back to the original) only where the voice is quiet; fade-ins come
+        // Mixing the shifted voice with the input combs (a phaser-like sound), because its pulses lie elsewhere
+        // after a shift. Fade-outs (back to the original) only where the voice is quiet; fade-ins come
         // before the region's first shift, where the processed output still equals the input.
         const MusicalKey key { 9, KeyMode::minor };
         const auto accompaniment = synth::renderAccompaniment ({ synth::diatonicSection (key), synth::diatonicSection (key) }, 2.0, sampleRate);
@@ -312,7 +312,7 @@ int main()
         std::printf ("  fade-outs %.3f s, of it %.3f s where the voice is above %.0f dB\n", fadeOut, fadeOutLoud, settings.switchQuietDb);
         check (fadeOut > 0.0 && fadeOutLoud == 0.0, "fade-outs to the original only where the voice is quiet");
 
-        const auto corrected = renderCorrection ({ vocal }, sampleRate, curve, 0.0, medianVoicedFrequency (analysis.pitch))[0];
+        const auto corrected = renderCorrection ({ vocal }, sampleRate, curve, 0.0, analysis.pitch)[0];
         double firstShift = -1.0, firstWet = -1.0;
         for (const auto& point : curve.points)
         {
@@ -327,6 +327,40 @@ int main()
         std::printf ("  first region: wet from %.3f s, shift from %.3f s, max |output - input| before the shift %.2g\n", firstWet, firstShift, maxDifference);
         check (firstWet >= 0.0 && firstShift > firstWet + 0.05 && maxDifference < 1.0e-4,
                "a region starts before its first shift, where the processed output still equals the input");
+    }
+
+    std::printf ("\nShifted voice against the same voice sung at the shifted pitch:\n");
+    {
+        // Steady vowel, 80 cents up: with a shift done right the two agree in waveform, not just in pitch.
+        for (const double midi : { 45.0, 57.0, 69.0 })
+        {
+            const auto sung = synth::renderVocal ({ { 0.3, 1.8, midi } }, synth::VoiceTimbre::voiceLike, sampleRate, 2.1);
+            const auto wanted = synth::renderVocal ({ { 0.3, 1.8, midi + 0.8 } }, synth::VoiceTimbre::voiceLike, sampleRate, 2.1);
+            const auto pitch = PitchTracker().analyse (sung, sampleRate);
+            CorrectionCurve curve;
+            curve.points = { { 0.0, 0.0, 0.0 }, { 0.01, 0.8, 1.0 }, { 2.08, 0.8, 1.0 }, { 2.09, 0.0, 0.0 } };
+            const auto shifted = renderCorrection ({ sung }, sampleRate, curve, 0.0, pitch)[0];
+            // Best alignment over one period per 30 ms window.
+            const auto window = (long) (0.03 * sampleRate), period = (long) (sampleRate / midiToFrequency (midi));
+            double error = 0.0, energy = 0.0;
+            for (long start = (long) (0.5 * sampleRate); start + window < (long) (1.6 * sampleRate); start += window)
+            {
+                double best = 1.0e9;
+                for (long lag = -period; lag <= period; ++lag)
+                {
+                    double sum = 0.0;
+                    for (long i = start; i < start + window; ++i)
+                        sum += std::pow (shifted[(size_t) (i + lag)] - wanted[(size_t) i], 2.0);
+                    best = std::min (best, sum);
+                }
+                error += best;
+                for (long i = start; i < start + window; ++i)
+                    energy += std::pow (wanted[(size_t) i], 2.0);
+            }
+            const double matchDb = 10.0 * std::log10 (energy / error);
+            std::printf ("  MIDI %.0f: match %.1f dB\n", midi, matchDb);
+            check (matchDb > 10.0, "shifted voice keeps the waveform of the voice");
+        }
     }
 
     const auto off = runCase ({ 9, KeyMode::minor }, 0.0, 25.0, false);

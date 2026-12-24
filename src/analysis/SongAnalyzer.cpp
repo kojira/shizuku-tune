@@ -1,5 +1,7 @@
 #include "SongAnalyzer.h"
 
+#include "ScaleTargets.h"
+
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -36,10 +38,9 @@ SongAnalysis analyseSong (const std::vector<float>& vocalMono, double vocalSampl
             NoteWithKey entry;
             entry.note = note;
             entry.keyAtNote = keyAtTime (result.key, 0.5 * (note.startSeconds + note.endSeconds));
-            entry.nearestScaleMidi = result.hasAccompaniment ? nearestScaleMidiNote (entry.keyAtNote, note.centreMidi)
-                                                             : note.nearestMidi;
             result.notes.push_back (entry);
         }
+        chooseScaleTargets (result);
     }
     return result;
 }

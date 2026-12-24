@@ -36,9 +36,9 @@ struct CorrectionSettings
     double reachToleranceSemitones = 0.5;
     double minReachFraction = 0.8;
 
-    // Processed regions (wet = 1): once Stretch has shifted, its output keeps a phase offset to the input even after
+    // Processed regions (wet = 1): once the pitch has been shifted, the voice's pulses lie elsewhere than in the input, even after
     // the shift is back at 0, so mixing the two combs (a phaser-like sound). A region therefore starts shortly
-    // before the shift leaves 0 (where a fresh Stretch still outputs the input itself) and stays fully processed
+    // before the shift leaves 0 (where the output is still the input itself) and stays fully processed
     // until the first quiet point (pitch frames at or below switchQuietDb for 2 x switchFadeSeconds) after the shift
     // is back at 0, at most maxProcessedTailSeconds later (else the quietest point there); only there it fades to
     // the original over switchFadeSeconds. Shifts that resume before that quiet point join the same region.
@@ -111,15 +111,14 @@ struct CorrectionCurve
 CorrectionCurve planCorrection (const SongAnalysis& analysis, const CorrectionSettings& settings,
                                 const std::vector<NoteOverride>& overrides = {});
 
-// Applies the curve to multi-channel audio with Signalsmith Stretch (formants preserved; 70 ms blocks, 17.5 ms
-// interval: less phasiness on voices than the 120 / 30 ms default preset). Each processed region (a run of wet > 0)
-// is rendered by a freshly reset Stretch, so a region's output depends only on the input and the curve inside it.
+// Applies the curve to multi-channel audio (see PitchSynchronous.h; formants preserved). Each processed region (a run
+// of wet > 0) is rendered on its own, so its output depends only on the input, the pitch and the curve inside it.
+// pitch is the analysis of the same voice (its times are curve times).
 // sampleZeroSeconds is the curve time of input sample 0. The output has the same length as the input and
 // is sample-aligned with it; where the curve's wet amount is 0 the output equals the input exactly.
-// fundamentalHintHz is a typical f0 of the voice used for formant estimation (0 = let Stretch estimate).
 std::vector<std::vector<float>> renderCorrection (const std::vector<std::vector<float>>& input, double sampleRate,
                                                   const CorrectionCurve& curve, double sampleZeroSeconds,
-                                                  double fundamentalHintHz);
+                                                  const PitchTrack& pitch);
 
 struct TimeSpan
 {
@@ -145,11 +144,8 @@ struct EditedRender
 
 EditedRender renderEditedSpans (const std::vector<std::vector<float>>& input, double sampleRate, const CorrectionCurve& baseCurve,
                                 const std::vector<std::vector<float>>& baseOutput, const CorrectionCurve& editedCurve,
-                                double sampleZeroSeconds, double fundamentalHintHz, const EditedRender* previous = nullptr,
+                                double sampleZeroSeconds, const PitchTrack& pitch, const EditedRender* previous = nullptr,
                                 const CorrectionCurve* previousCurve = nullptr);
-
-// Median voiced f0 of a pitch track (0 if nothing is voiced).
-double medianVoicedFrequency (const PitchTrack& track);
 
 // Per-frame pitch after correction (MIDI, 0 for unvoiced frames), for display and tests.
 std::vector<double> correctedPitchMidi (const PitchTrack& track, const CorrectionCurve& curve);

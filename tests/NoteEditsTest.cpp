@@ -102,8 +102,8 @@ void editedRender()
     const auto analysis = analyseSong (vocal, sampleRate, accompaniment, sampleRate);
     const CorrectionSettings settings;
     const auto automaticCurve = planCorrection (analysis, settings);
-    const double hint = medianVoicedFrequency (analysis.pitch);
-    const auto automatic = renderCorrection ({ vocal }, sampleRate, automaticCurve, 0.0, hint);
+    const auto& pitch = analysis.pitch;
+    const auto automatic = renderCorrection ({ vocal }, sampleRate, automaticCurve, 0.0, pitch);
 
     // Pick: a corrected long note to move up a semitone and 37 cents off, a kept note (|deviation| < threshold)
     // to force onto a target 30 cents above its scale note, and a corrected note to keep as sung.
@@ -137,7 +137,7 @@ void editedRender()
     const auto edits = parseNoteEdits (toJson (document)).edits;
     const auto overrides = resolveNoteEdits (analysis.notes, edits);
     const auto editedCurve = planCorrection (analysis, settings, overrides);
-    const auto edited = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, editedCurve, 0.0, hint);
+    const auto edited = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, editedCurve, 0.0, pitch);
 
     size_t sameDecisions = 0, others = 0;
     for (size_t i = 0; i < analysis.notes.size(); ++i)
@@ -188,15 +188,15 @@ void editedRender()
     check (maxOtherChange <= 1.0, "the other notes measure the same as in the automatic render (within 1 cent)");
 
     // Removing every edit returns the automatic render bit for bit; a repeated render reuses unchanged spans.
-    const auto none = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, planCorrection (analysis, settings, {}), 0.0, hint);
+    const auto none = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, planCorrection (analysis, settings, {}), 0.0, pitch);
     check (none.spans.empty() && none.output == automatic, "no edits: output is the automatic render exactly");
-    const auto repeated = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, editedCurve, 0.0, hint, &edited, &editedCurve);
+    const auto repeated = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, editedCurve, 0.0, pitch, &edited, &editedCurve);
     check (repeated.renderedSpans.empty() && repeated.output == edited.output, "same edits again: nothing re-rendered, same output");
     auto oneLess = edits;
     oneLess.pop_back();
     const auto oneLessCurve = planCorrection (analysis, settings, resolveNoteEdits (analysis.notes, oneLess));
-    const auto undone = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, oneLessCurve, 0.0, hint, &edited, &editedCurve);
-    const auto fresh = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, oneLessCurve, 0.0, hint);
+    const auto undone = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, oneLessCurve, 0.0, pitch, &edited, &editedCurve);
+    const auto fresh = renderEditedSpans ({ vocal }, sampleRate, automaticCurve, automatic, oneLessCurve, 0.0, pitch);
     check (undone.renderedSpans.size() < undone.spans.size() || undone.spans.size() <= 1, "undoing one edit re-renders only its span");
     check (undone.output == fresh.output, "the result does not depend on the order of edits (incremental = fresh)");
 }

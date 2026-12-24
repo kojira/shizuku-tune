@@ -2,6 +2,7 @@
 
 #include "MusicTheory.h"
 #include "NoteSegmenter.h"
+#include "ScaleTargets.h"
 
 #include <algorithm>
 #include <cmath>
@@ -542,11 +543,12 @@ void retargetNotes (const SongAnalysis& analysis, std::vector<NoteWithKey>& note
     {
         const auto aligned = entry.alignedReferenceNote;
         const auto note = entry.note;
+        const auto scaleMidi = entry.scaleMidi;
         entry = NoteWithKey {};
         entry.note = note;
         entry.alignedReferenceNote = aligned;
         entry.keyAtNote = keyAtTime (analysis.key, 0.5 * (note.startSeconds + note.endSeconds));
-        entry.nearestScaleMidi = analysis.hasAccompaniment ? nearestScaleMidiNote (entry.keyAtNote, note.centreMidi) : note.nearestMidi;
+        entry.scaleMidi = entry.nearestScaleMidi = scaleMidi;
     }
     if (candidates.empty())
         return;
@@ -746,7 +748,6 @@ NoteAlignmentStats alignNotesToReferences (SongAnalysis& analysis, const std::ve
             if (entry.note.endSeconds <= entry.note.startSeconds)
                 continue;
             entry.keyAtNote = keyAtTime (analysis.key, 0.5 * (entry.note.startSeconds + entry.note.endSeconds));
-            entry.nearestScaleMidi = analysis.hasAccompaniment ? nearestScaleMidiNote (entry.keyAtNote, entry.note.centreMidi) : entry.note.nearestMidi;
             // A part whose middle is not inside its reference note (+-alignedMiddleSlackSeconds) is not clearly
             // aimed at it (e.g. a note sung on its own just after the reference note ended): it keeps the time-overlap
             // rules of an unaligned note.
@@ -765,6 +766,7 @@ NoteAlignmentStats alignNotesToReferences (SongAnalysis& analysis, const std::ve
     for (; next < notes.size(); ++next)
         result.push_back (notes[next]);
     notes = std::move (result);
+    chooseScaleTargets (analysis);
     assignNotesToSegments (selection, notes);
     return stats;
 }

@@ -30,25 +30,20 @@ add_library(shizuku_analysis STATIC
     src/analysis/PitchTracker.cpp
     src/analysis/ReferenceMelody.cpp
     src/analysis/ReferenceSelection.cpp
+    src/analysis/ScaleTargets.cpp
     src/analysis/SongAnalyzer.cpp
     src/analysis/TempoDetector.cpp
     src/analysis/WavFile.cpp)
 target_include_directories(shizuku_analysis PUBLIC src/analysis)
 set_target_properties(shizuku_analysis PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-# Pitch correction (Signalsmith Stretch, MIT, header-only; pinned submodules 1.4.0 / linear 0.6.4)
-add_library(shizuku_correction STATIC src/correction/PitchCorrection.cpp src/correction/NoteEdits.cpp)
-target_include_directories(shizuku_correction
-    PUBLIC src/correction
-    PRIVATE external/signalsmith-stretch external/signalsmith-linear/include)
+# Pitch correction
+add_library(shizuku_correction STATIC src/correction/PitchCorrection.cpp src/correction/PitchSynchronous.cpp src/correction/NoteEdits.cpp)
+target_include_directories(shizuku_correction PUBLIC src/correction)
 target_link_libraries(shizuku_correction PUBLIC shizuku_analysis)
-if(APPLE)
-    target_compile_definitions(shizuku_correction PRIVATE SIGNALSMITH_USE_ACCELERATE)
-    target_link_libraries(shizuku_correction PUBLIC "-framework Accelerate")
-endif()
 set_target_properties(shizuku_correction PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(NOT CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT MSVC)
-    # Stretch is ~10x slower unoptimised; keep it fast in Debug builds as well.
+    # Keep the rendering fast in Debug builds as well.
     target_compile_options(shizuku_correction PRIVATE -O2)
 endif()
 

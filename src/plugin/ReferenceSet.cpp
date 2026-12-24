@@ -35,11 +35,6 @@ ReferenceTargets ReferenceSet::applyTo (const TrackAnalysisResult& base, int cho
     ReferenceTargets result;
     auto& analysis = result.analysis;
     analysis = base.analysis;
-    for (auto& entry : analysis.notes)
-    {
-        entry.nearestScaleMidi = analysis.hasAccompaniment ? nearestScaleMidiNote (entry.keyAtNote, entry.note.centreMidi) : entry.note.nearestMidi;
-        entry.hasReferenceTarget = false;
-    }
     if (melodies.empty())
         return result;
 

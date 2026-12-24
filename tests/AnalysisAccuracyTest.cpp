@@ -2,12 +2,14 @@
 // (centre = the held pitch), and the accompaniment tempo.
 // Exits non-zero when any check fails.
 
+#include "../src/analysis/ScaleTargets.h"
 #include "../src/analysis/SongAnalyzer.h"
 #include "../tools/SyntheticSignals.h"
 
 #include <cmath>
 #include <functional>
 #include <cstdio>
+#include <iterator>
 
 using namespace shizuku;
 
@@ -211,8 +213,36 @@ void runTempo()
     check (std::abs (tempo.bpm - bpm) < 0.5, "tempo within 0.5 BPM");
 }
 
+// A singer who is flat throughout: the notes are 60 cents low, some more, so that the nearest scale note is often the
+// wrong one; taken together they show what was meant.
+void runFlatSinger()
+{
+    const int melody[] = { 60, 62, 64, 65, 64, 62, 60, 67, 65, 64, 62, 64, 60 };
+    const double flat[] = { 0.55, 0.7, 0.45, 0.6, 0.65, 0.5, 0.6, 0.7, 0.55, 0.6, 0.65, 0.4, 0.6 };
+    SongAnalysis analysis;
+    analysis.hasAccompaniment = true;
+    int nearestRight = 0, right = 0;
+    for (size_t i = 0; i < std::size (melody); ++i)
+    {
+        NoteWithKey entry;
+        entry.note.startSeconds = 0.4 * (double) i;
+        entry.note.endSeconds = entry.note.startSeconds + 0.38;
+        entry.note.centreMidi = melody[i] - flat[i];
+        entry.keyAtNote = { 0, KeyMode::major };
+        nearestRight += nearestScaleMidiNote (entry.keyAtNote, entry.note.centreMidi) == melody[i] ? 1 : 0;
+        analysis.notes.push_back (entry);
+    }
+    chooseScaleTargets (analysis);
+    for (size_t i = 0; i < std::size (melody); ++i)
+        right += analysis.notes[i].nearestScaleMidi == melody[i] ? 1 : 0;
+    std::printf ("Flat singer: %d of %d targets right (nearest scale note: %d), offset %.2f semitones\n", right, (int) std::size (melody),
+                 nearestRight, analysis.singingOffsetSemitones);
+    check (right == (int) std::size (melody), "flat singer: every note goes up to the note meant");
+}
+
 int main()
 {
+    runFlatSinger();
     runScoopCentre();
     runPitchSplits();
     runTempo();

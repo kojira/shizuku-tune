@@ -140,7 +140,7 @@ struct ShizukuDocumentController::RegionResult
 };
 
 std::vector<ShizukuDocumentController::RegionResult> ShizukuDocumentController::renderRegions (
-    const std::vector<RegionTask>& tasks, double fundamentalHintHz, const std::shared_ptr<const CorrectionCurve>& automaticCurve,
+    const std::vector<RegionTask>& tasks, const PitchTrack& pitch, const std::shared_ptr<const CorrectionCurve>& automaticCurve,
     const std::shared_ptr<const CorrectionCurve>& curve, const std::function<bool()>& shouldExit)
 {
     std::vector<RegionResult> results;
@@ -161,7 +161,7 @@ std::vector<ShizukuDocumentController::RegionResult> ShizukuDocumentController::
             excerpt.emplace_back (channel.begin() + first, channel.begin() + last);
         const double sampleZeroSeconds = task.startInAnalysisSeconds + (double) (first - task.startInSourceSamples) / rate;
 
-        auto layered = std::make_shared<const LayeredRender> (renderLayered (excerpt, rate, sampleZeroSeconds, fundamentalHintHz, automaticCurve, curve,
+        auto layered = std::make_shared<const LayeredRender> (renderLayered (excerpt, rate, sampleZeroSeconds, pitch, automaticCurve, curve,
                                                                              task.previous.get()));
         auto corrected = std::make_shared<SourceAudio>();
         corrected->sampleRate = rate;
@@ -283,7 +283,7 @@ private:
         for (const auto& region : correction.regions)
             if (const auto it = sources.find (region.source); it != sources.end())
                 tasks.push_back ({ region.region, it->second, region.startInSourceSamples, region.numSourceSamples, region.startInAnalysisSeconds, nullptr });
-        renders = renderRegions (tasks, medianVoicedFrequency (targets->analysis.pitch), automaticCurve, edited.curve, [this] { return shouldExit(); });
+        renders = renderRegions (tasks, targets->analysis.pitch, automaticCurve, edited.curve, [this] { return shouldExit(); });
         if (! shouldExit())
             owner.publishCorrected (renders);
     }
@@ -301,12 +301,12 @@ class ShizukuDocumentController::CorrectionJob final : public ThreadPoolJob
 {
 public:
     CorrectionJob (ShizukuDocumentController& ownerIn, std::shared_ptr<const CorrectionCurve> automaticCurveIn,
-                   std::shared_ptr<const CorrectionCurve> curveIn, double fundamentalHintHzIn, std::vector<RegionTask> tasksIn)
+                   std::shared_ptr<const CorrectionCurve> curveIn, std::shared_ptr<const ReferenceTargets> targetsIn, std::vector<RegionTask> tasksIn)
         : ThreadPoolJob ("Shizuku Tune correction"),
           automaticCurve (std::move (automaticCurveIn)),
           curve (std::move (curveIn)),
           owner (ownerIn),
-          fundamentalHintHz (fundamentalHintHzIn),
+          targets (std::move (targetsIn)),
           tasks (std::move (tasksIn))
     {
     }
@@ -315,7 +315,7 @@ public:
     {
         const ScopeGuard published { [this] { --owner.unpublishedJobs; } };
         const auto exit = [this] { return shouldExit() || cancelled.load(); };
-        results = renderRegions (tasks, fundamentalHintHz, automaticCurve, curve, exit);
+        results = renderRegions (tasks, targets->analysis.pitch, automaticCurve, curve, exit);
         if (! exit())
             owner.publishCorrected (results);
         finished = true;
@@ -330,7 +330,7 @@ public:
 
 private:
     ShizukuDocumentController& owner;
-    double fundamentalHintHz;
+    std::shared_ptr<const ReferenceTargets> targets;
     std::vector<RegionTask> tasks;
 };
 
@@ -593,7 +593,6 @@ void ShizukuDocumentController::startRender()
         sendChangeMessage();
         return;
     }
-    const auto& analysis = latestReferenceTargets->analysis;
     const auto edited = planEditedCorrection (*latestReferenceTargets, correctionSettings, getNoteEdits(), base->timelineStartSeconds,
                                               automaticCorrection, automaticTargets);
     {
@@ -622,7 +621,7 @@ void ShizukuDocumentController::startRender()
         tasks.push_back ({ region.region, it->second, region.startInSourceSamples, region.numSourceSamples, region.startInAnalysisSeconds,
                            previous != regionRenders.end() ? previous->second : nullptr });
     }
-    correctionJob = std::make_unique<CorrectionJob> (*this, automaticCorrection, edited.curve, medianVoicedFrequency (analysis.pitch), std::move (tasks));
+    correctionJob = std::make_unique<CorrectionJob> (*this, automaticCorrection, edited.curve, latestReferenceTargets, std::move (tasks));
     ++unpublishedJobs;
     updateBusy();
     jobPool.addJob (correctionJob.get(), false);
