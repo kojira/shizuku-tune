@@ -26,7 +26,7 @@ It analyses the whole take first, then moves each note only as far as needed, ke
 
 Apple シリコンの Logic Pro はプラグインを別プロセスで動かすため ARA が使えません。そのため Melodyne の「転送」と同じく、**1 回再生して取り込む**方式で使います（Rosetta は不要です）。
 
-1. 歌のトラックに **Shizuku Tune**（ARA ではない方）を差します。
+1. 歌のトラックに **Shizuku Tune** を差します。
 2. プラグイン画面上部の **Side Chain** で伴奏のトラックを選びます（なくても動きますが、キーの推定には伴奏があると確実です）。
 3. **取り込み** を押して、曲を再生します。停止すると自動で解析と補正が始まります。
 4. 「準備完了」と出たら、再生すると補正した歌が鳴ります。バウンスでも同じ音になります。
@@ -35,14 +35,23 @@ Apple シリコンの Logic Pro はプラグインを別プロセスで動かす
 
 取り込んだ音と結果は `~/Library/Application Support/ShizukuTune/captures/` に保存され、プロジェクトを開き直しても取り込み直しは不要です。
 
-Studio One や REAPER など ARA に対応したホストでは、ARA 版（Shizuku Tune (ARA)）として差すと、再生せずにトラック全体を解析できます。
+### ARA に対応した DAW（REAPER など）
+
+一覧に出るのは **Shizuku Tune** 1 つだけで、ARA に対応した DAW では自動で ARA として動きます。再生して取り込む必要はありません。
+
+1. 歌のトラックの**最初の FX** として差します（REAPER では 2 番目以降に差しても ARA になり、歌を解析できません）。
+2. キーも推定するには、伴奏のトラックにも差します（差していないトラックはプラグインから見えません。補正されるのは歌だけです）。
+3. 画面で歌と伴奏のトラックを選び、**解析** を押します。
+4. 設定、トラックの選択、正解のファイルの場所、手直しはプロジェクトに保存され、開き直すと自動で解析し直します。
+
+macOS の REAPER 7.56 で、補正、書き出し、保存と開き直しを確認しています。Studio One では未確認です。
 
 ### Windows（VST3）
 
 1. GitHub の [Actions](https://github.com/kojira/shizuku-tune/actions) で最新の成功した build を開き、成果物 `ShizukuTune-Windows-x64-VST3`（ARM64 ネイティブの DAW なら `ShizukuTune-Windows-arm64-VST3`）をダウンロードして展開します。
 2. 中の `Shizuku Tune.vst3` を `C:\Program Files\Common Files\VST3` に置き、DAW でプラグインを再スキャンします。
-3. 使い方は上の取り込み方式と同じです: 歌のトラックに差し、伴奏をサイドチェーンに入れて **取り込み** を押し、1 回再生します。REAPER の例: 伴奏トラックのルーティング（ROUTE）で歌のトラックへセンドを作り、送り先を 3/4 チャンネルにします（歌のトラックのチャンネル数は 4 に）。プラグインの入出力ピン設定で 3/4 をサイドチェーン入力につなぎます。
-4. ARA に対応した DAW（REAPER は 6.x 以降）では、FX を追加する時に ARA の方（Shizuku Tune (ARA)）を選ぶと再生せずに解析できます。
+3. ARA を使わない DAW では、使い方は上の取り込み方式と同じです: 歌のトラックに差し、伴奏をサイドチェーンに入れて **取り込み** を押し、1 回再生します。
+4. ARA に対応した DAW（REAPER など）では自動で ARA として動くので、3 の代わりに上の「ARA に対応した DAW」の手順で使います。
 
 取り込みは `%APPDATA%\ShizukuTune\captures\` に保存されます。Windows の DAW（REAPER を含む）での動作は未確認です。
 
@@ -80,7 +89,7 @@ Windows では Visual Studio 2022（C++）の開発者コマンドプロンプ�
 
 Logic Pro on Apple silicon hosts Audio Units out of process, which does not carry ARA. Shizuku Tune therefore offers a **play-once capture** mode, like Melodyne's "Transfer" (no Rosetta needed):
 
-1. Insert **Shizuku Tune** (not the ARA variant) on the vocal track.
+1. Insert **Shizuku Tune** on the vocal track.
 2. Choose the accompaniment track in the plug-in window's **Side Chain** menu (optional, but it makes the key detection reliable).
 3. Press **取り込み** (Capture) and play the song. When the transport stops, analysis and correction run automatically.
 4. When it shows 「準備完了」 (ready), playback and bounces use the corrected vocal.
@@ -89,14 +98,23 @@ Logic Pro on Apple silicon hosts Audio Units out of process, which does not carr
 
 Captures are stored in `~/Library/Application Support/ShizukuTune/captures/`; the project keeps only an id and the settings.
 
-In ARA hosts (Studio One, REAPER, …) insert **Shizuku Tune (ARA)** to analyse whole tracks without playing them.
+### ARA hosts (REAPER and others)
+
+There is a single **Shizuku Tune** entry; ARA hosts use it as ARA automatically, so nothing has to be captured.
+
+1. Insert it as the **first FX** of the vocal track (in REAPER a later slot is still ARA but cannot analyse the vocal).
+2. For key detection insert it on the accompaniment track too (tracks without it are invisible to the plug-in; only the vocal is corrected).
+3. Choose the vocal and accompaniment tracks in the window and press **解析** (Analyse).
+4. Settings, track choices, reference file paths and hand edits are saved in the project; opening it analyses again automatically.
+
+Correction, rendering, saving and reopening are verified in REAPER 7.56 on macOS. Studio One is not yet verified.
 
 ### Windows (VST3)
 
 1. Open the latest successful `build` run under [Actions](https://github.com/kojira/shizuku-tune/actions) and download the `ShizukuTune-Windows-x64-VST3` artifact (`ShizukuTune-Windows-arm64-VST3` for ARM64-native DAWs).
 2. Put `Shizuku Tune.vst3` into `C:\Program Files\Common Files\VST3` and rescan plug-ins in the DAW.
-3. Use it as above: insert it on the vocal track, route the accompaniment to the side chain, press **取り込み** (Capture) and play once. In REAPER, for example: in the accompaniment track's routing (ROUTE), add a send to the vocal track into channels 3/4 (set the vocal track to 4 channels), and connect 3/4 to the side-chain input in the plug-in's pin connector.
-4. In ARA-capable DAWs (REAPER 6.x and later), choose the ARA variant (Shizuku Tune (ARA)) when adding the FX to analyse without playing.
+3. In DAWs without ARA, use the capture mode as above: insert it on the vocal track, route the accompaniment to the side chain, press **取り込み** (Capture) and play once.
+4. ARA hosts (REAPER and others) use it as ARA automatically: follow "ARA hosts" above instead of step 3.
 
 Captures are stored in `%APPDATA%\ShizukuTune\captures\`. Operation in Windows DAWs (including REAPER) is not yet verified.
 
