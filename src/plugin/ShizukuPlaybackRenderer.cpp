@@ -64,10 +64,12 @@ void ShizukuPlaybackRenderer::releaseResources()
 {
 }
 
-bool ShizukuPlaybackRenderer::processBlock (AudioBuffer<float>& buffer, AudioProcessor::Realtime,
+bool ShizukuPlaybackRenderer::processBlock (AudioBuffer<float>& buffer, AudioProcessor::Realtime realtime,
                                             const AudioPlayHead::PositionInfo& positionInfo) noexcept
 {
     buffer.clear();
+    if (realtime == AudioProcessor::Realtime::no && positionInfo.getIsPlaying())
+        owner.waitForCorrection();
     const auto lock = owner.getProcessingLock();
     if (! lock.isLocked() || ! positionInfo.getIsPlaying())
         return true;

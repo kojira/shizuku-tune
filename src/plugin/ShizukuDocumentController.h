@@ -58,6 +58,11 @@ public:
     juce::String startAnalysis();
     bool isAnalysing() const noexcept { return analysisJob != nullptr; }
 
+    // Offline rendering only, not on the message thread: waits until the correction being made (after a project was
+    // opened or a setting was changed) is published. The jobs publish it themselves, because hosts may block the message
+    // thread during a bounce; only a step the message thread still has to start is given up on when that thread is stuck.
+    void waitForCorrection() const;
+
     // CorrectionModel (the reference choice is remembered per vocal track; missing: referenceAuto).
     juce::String getStatusText() const override;
     std::shared_ptr<const TrackAnalysisResult> getLatestResult() const override;
@@ -106,6 +111,8 @@ private:
     class AnalysisJob;
     class CorrectionJob;
     class SourceLoadJob;
+    struct RegionTask;
+    struct RegionResult;
 
     // One region of the vocal track as it was when analysed: maps analysis time to source samples.
     struct VocalRegion
@@ -125,6 +132,22 @@ private:
     void startCorrection(); // targets and automatic correction, then startRender
     void startRender();     // the hand edits on top; per region only what changed since the last render
     void startLoadingMissingSources();
+    // Project state (JSON in the ARA archive): settings, references, track choices and hand edits. The analysis itself
+    // is not stored; it runs again by itself once the host gives access to the samples.
+    juce::String stateToJson();
+    void restoreStateFromJson (const juce::String& text);
+    void continueRestoring();
+    juce::ARARegionSequence* findTrack (const juce::var& description);
+    void updateBusy();
+
+    static std::vector<RegionResult> renderRegions (const std::vector<RegionTask>& tasks, double fundamentalHintHz,
+                                                    const std::shared_ptr<const CorrectionCurve>& automaticCurve,
+                                                    const std::shared_ptr<const CorrectionCurve>& curve,
+                                                    const std::function<bool()>& shouldExit);
+    // Any thread: plays these from now on (regions destroyed meanwhile are left out).
+    void publishCorrected (const std::vector<RegionResult>& results);
+    // Message thread, after publishing: keeps the renders for reuse and shows the summary.
+    void adoptRenders (const std::vector<RegionResult>& results, const CorrectionCurve& curve);
 
     // Reads a whole source through `reader` and publishes it in the playback data (any non-real-time thread).
     std::shared_ptr<const SourceAudio> loadSource (const juce::ARAAudioSource* source, juce::ARAAudioSourceReader& reader,
@@ -144,6 +167,14 @@ private:
     std::unique_ptr<SourceLoadJob> sourceLoadJob;
     bool correctionPending = false;
     std::atomic<bool> missingSourcesRequested { false };
+    juce::var restoredState;        // tracks of the opened project, until its analysis has started
+    bool restoring = false;         // message thread
+    bool analysedFromEnvironment = false;
+    int editingDepth = 0;           // message thread: inside the host's begin / end editing
+    std::atomic<int> unpublishedJobs { 0 };         // analysis / correction jobs that have not published yet
+    std::atomic<bool> needsMessageThread { false }; // the message thread has to start the next job
+    int correctionRevision = 0;                     // message thread: counts changes of settings, references and edits
+    std::atomic<juce::uint32> lastTimerMs { 0 };
 
     CorrectionSettings correctionSettings;
     std::vector<VocalRegion> vocalRegions; // message thread
@@ -155,6 +186,7 @@ private:
     std::map<const juce::ARAPlaybackRegion*, std::shared_ptr<const LayeredRender>> regionRenders; // last published, reused
 
     juce::CriticalSection playbackDataWriteLock;
+    std::set<const juce::ARAPlaybackRegion*> publishableRegions; // guarded by playbackDataWriteLock
     std::shared_ptr<const PlaybackData> playbackData { std::make_shared<PlaybackData>() };
     std::vector<std::shared_ptr<const PlaybackData>> retiredPlaybackData; // freed by writers once no renderer holds them
 
