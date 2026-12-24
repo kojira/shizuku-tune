@@ -53,6 +53,8 @@ std::vector<float> resampleLinear (const std::vector<float>& input, double input
     return output;
 }
 
+constexpr const char* stateFormat = "shizuku-ara-state";
+
 using LoadedSources = std::map<const ARAAudioSource*, std::shared_ptr<const SourceAudio>>;
 
 // Reads every source in `toLoad` completely into memory.
@@ -121,6 +123,56 @@ std::vector<float> mixRegionsToTimeline (const TrackReadPlan& track, const Loade
 } // namespace
 
 //==============================================================================
+struct ShizukuDocumentController::RegionTask
+{
+    const ARAPlaybackRegion* region = nullptr; // identity only
+    std::shared_ptr<const SourceAudio> source;
+    int64 startInSourceSamples = 0, numSourceSamples = 0;
+    double startInAnalysisSeconds = 0.0;
+    std::shared_ptr<const LayeredRender> previous; // last render of this region (unchanged parts are reused)
+};
+
+struct ShizukuDocumentController::RegionResult
+{
+    const ARAPlaybackRegion* region = nullptr;
+    std::shared_ptr<const SourceAudio> audio;
+    std::shared_ptr<const LayeredRender> layered;
+};
+
+std::vector<ShizukuDocumentController::RegionResult> ShizukuDocumentController::renderRegions (
+    const std::vector<RegionTask>& tasks, double fundamentalHintHz, const std::shared_ptr<const CorrectionCurve>& automaticCurve,
+    const std::shared_ptr<const CorrectionCurve>& curve, const std::function<bool()>& shouldExit)
+{
+    std::vector<RegionResult> results;
+    for (const auto& task : tasks)
+    {
+        if (shouldExit())
+            break;
+        const auto& source = *task.source;
+        const double rate = source.sampleRate;
+        // Pad so that ramps at the region edges have context.
+        const auto pad = (int64) std::lround (0.25 * rate);
+        const auto first = std::max<int64> (0, task.startInSourceSamples - pad);
+        const auto last = std::min<int64> (source.numSamples(), task.startInSourceSamples + task.numSourceSamples + pad);
+        if (last <= first)
+            continue;
+        std::vector<std::vector<float>> excerpt;
+        for (const auto& channel : source.channels)
+            excerpt.emplace_back (channel.begin() + first, channel.begin() + last);
+        const double sampleZeroSeconds = task.startInAnalysisSeconds + (double) (first - task.startInSourceSamples) / rate;
+
+        auto layered = std::make_shared<const LayeredRender> (renderLayered (excerpt, rate, sampleZeroSeconds, fundamentalHintHz, automaticCurve, curve,
+                                                                             task.previous.get()));
+        auto corrected = std::make_shared<SourceAudio>();
+        corrected->sampleRate = rate;
+        corrected->firstSample = first;
+        corrected->channels = layered->output();
+        results.push_back ({ task.region, std::move (corrected), std::move (layered) });
+    }
+    return results;
+}
+
+//==============================================================================
 // Loads sources that renderers need but that are not in memory yet.
 class ShizukuDocumentController::SourceLoadJob final : public ThreadPoolJob
 {
@@ -148,13 +200,25 @@ private:
 };
 
 //==============================================================================
+// Analyses the tracks and goes straight on to the correction, with the settings as they were when it was started.
 class ShizukuDocumentController::AnalysisJob final : public ThreadPoolJob
 {
 public:
+    struct CorrectionInputs
+    {
+        int revision = 0;
+        CorrectionSettings settings;
+        ReferenceSet references;
+        int referenceChoice = referenceAuto;
+        NoteEditDocument edits;
+        std::vector<VocalRegion> regions;
+    };
+
     AnalysisJob (ShizukuDocumentController& ownerIn, TrackReadPlan vocalIn, TrackReadPlan accompanimentIn,
                  std::vector<SourceToLoad> toLoadIn, LoadedSources alreadyLoadedIn, double analysisRateIn,
-                 double timelineStartIn, double timelineEndIn)
+                 double timelineStartIn, double timelineEndIn, CorrectionInputs correctionIn)
         : ThreadPoolJob ("Shizuku Tune analysis"),
+          correction (std::move (correctionIn)),
           owner (ownerIn),
           vocal (std::move (vocalIn)),
           accompaniment (std::move (accompanimentIn)),
@@ -168,6 +232,7 @@ public:
 
     JobStatus runJob() override
     {
+        const ScopeGuard published { [this] { --owner.unpublishedJobs; } };
         String error;
         LoadedSources newlyLoaded;
         if (readSources (toLoad, newlyLoaded, [this] { return shouldExit(); }, error))
@@ -185,6 +250,8 @@ public:
                 output->timelineEndSeconds = timelineEnd;
                 output->analysis = analyseSong (vocalMono, analysisRate, accompanimentMono, analysisRate);
                 result = std::move (output);
+                if (result->analysis.hasVocal)
+                    correct();
             }
         }
         errorText = error;
@@ -198,7 +265,29 @@ public:
     LoadedSources loadedSources;                        // sources read from the host by this job
     String errorText;
 
+    CorrectionInputs correction;
+    std::shared_ptr<const ReferenceTargets> targets; // null: no vocal
+    std::shared_ptr<const CorrectionCurve> automaticCurve;
+    std::shared_ptr<const std::vector<NoteWithKey>> automaticNotes;
+    EditedCorrection edited;
+    std::vector<RegionResult> renders;
+
 private:
+    void correct()
+    {
+        targets = std::make_shared<ReferenceTargets> (correction.references.applyTo (*result, correction.referenceChoice));
+        automaticCurve = std::make_shared<CorrectionCurve> (planCorrection (targets->analysis, correction.settings));
+        automaticNotes = std::make_shared<std::vector<NoteWithKey>> (targets->analysis.notes);
+        edited = planEditedCorrection (*targets, correction.settings, correction.edits, result->timelineStartSeconds, automaticCurve, automaticNotes);
+        std::vector<RegionTask> tasks;
+        for (const auto& region : correction.regions)
+            if (const auto it = sources.find (region.source); it != sources.end())
+                tasks.push_back ({ region.region, it->second, region.startInSourceSamples, region.numSourceSamples, region.startInAnalysisSeconds, nullptr });
+        renders = renderRegions (tasks, medianVoicedFrequency (targets->analysis.pitch), automaticCurve, edited.curve, [this] { return shouldExit(); });
+        if (! shouldExit())
+            owner.publishCorrected (renders);
+    }
+
     ShizukuDocumentController& owner;
     TrackReadPlan vocal, accompaniment;
     std::vector<SourceToLoad> toLoad;
@@ -211,15 +300,6 @@ private:
 class ShizukuDocumentController::CorrectionJob final : public ThreadPoolJob
 {
 public:
-    struct RegionTask
-    {
-        const ARAPlaybackRegion* region = nullptr; // identity only
-        std::shared_ptr<const SourceAudio> source;
-        int64 startInSourceSamples = 0, numSourceSamples = 0;
-        double startInAnalysisSeconds = 0.0;
-        std::shared_ptr<const LayeredRender> previous; // last render of this region (unchanged parts are reused)
-    };
-
     CorrectionJob (ShizukuDocumentController& ownerIn, std::shared_ptr<const CorrectionCurve> automaticCurveIn,
                    std::shared_ptr<const CorrectionCurve> curveIn, double fundamentalHintHzIn, std::vector<RegionTask> tasksIn)
         : ThreadPoolJob ("Shizuku Tune correction"),
@@ -233,43 +313,17 @@ public:
 
     JobStatus runJob() override
     {
-        for (const auto& task : tasks)
-        {
-            if (shouldExit())
-                break;
-            const auto& source = *task.source;
-            const double rate = source.sampleRate;
-            // Pad so that ramps at the region edges have context.
-            const auto pad = (int64) std::lround (0.25 * rate);
-            const auto first = std::max<int64> (0, task.startInSourceSamples - pad);
-            const auto last = std::min<int64> (source.numSamples(), task.startInSourceSamples + task.numSourceSamples + pad);
-            if (last <= first)
-                continue;
-            std::vector<std::vector<float>> excerpt;
-            for (const auto& channel : source.channels)
-                excerpt.emplace_back (channel.begin() + first, channel.begin() + last);
-            const double sampleZeroSeconds = task.startInAnalysisSeconds + (double) (first - task.startInSourceSamples) / rate;
-
-            auto layered = std::make_shared<const LayeredRender> (renderLayered (excerpt, rate, sampleZeroSeconds, fundamentalHintHz, automaticCurve, curve,
-                                                                                 task.previous.get()));
-            auto corrected = std::make_shared<SourceAudio>();
-            corrected->sampleRate = rate;
-            corrected->firstSample = first;
-            corrected->channels = layered->output();
-            results.push_back ({ task.region, std::move (corrected), std::move (layered) });
-        }
+        const ScopeGuard published { [this] { --owner.unpublishedJobs; } };
+        const auto exit = [this] { return shouldExit() || cancelled.load(); };
+        results = renderRegions (tasks, fundamentalHintHz, automaticCurve, curve, exit);
+        if (! exit())
+            owner.publishCorrected (results);
         finished = true;
         owner.triggerAsyncUpdate();
         return jobHasFinished;
     }
 
-    struct RegionResult
-    {
-        const ARAPlaybackRegion* region = nullptr;
-        std::shared_ptr<const SourceAudio> audio;
-        std::shared_ptr<const LayeredRender> layered;
-    };
-
+    std::atomic<bool> cancelled { false };
     std::atomic<bool> finished { false };
     std::shared_ptr<const CorrectionCurve> automaticCurve, curve;
     std::vector<RegionResult> results;
@@ -431,9 +485,19 @@ String ShizukuDocumentController::startAnalysis()
     for (auto& region : newVocalRegions)
         region.startInAnalysisSeconds -= timelineStart; // playback time -> analysis time
     vocalRegions = std::move (newVocalRegions);
+    {
+        const ScopedLock lock (playbackDataWriteLock);
+        publishableRegions.clear();
+        for (const auto& region : vocalRegions)
+            publishableRegions.insert (region.region);
+    }
 
     analysisJob = std::make_unique<AnalysisJob> (*this, std::move (vocalPlan), std::move (accompanimentPlan), std::move (toLoad),
-                                                 std::move (alreadyLoaded), analysisRate, timelineStart, timelineEnd);
+                                                 std::move (alreadyLoaded), analysisRate, timelineStart, timelineEnd,
+                                                 AnalysisJob::CorrectionInputs { correctionRevision, correctionSettings, references,
+                                                                                 getReferenceChoice(), getNoteEdits(), vocalRegions });
+    ++unpublishedJobs;
+    updateBusy();
     jobPool.addJob (analysisJob.get(), false);
     {
         const ScopedLock lock (resultLock);
@@ -491,6 +555,8 @@ String ShizukuDocumentController::getReferenceDescription() const
 // Applies the reference (if any) to the analysed notes and plans the automatic correction, then renders.
 void ShizukuDocumentController::startCorrection()
 {
+    ++correctionRevision;
+    updateBusy();
     std::shared_ptr<const TrackAnalysisResult> base;
     {
         const ScopedLock lock (resultLock);
@@ -515,6 +581,8 @@ void ShizukuDocumentController::startCorrection()
 // Plans the hand edits on top of the automatic correction and starts rendering the vocal regions.
 void ShizukuDocumentController::startRender()
 {
+    ++correctionRevision;
+    updateBusy();
     std::shared_ptr<const TrackAnalysisResult> base;
     {
         const ScopedLock lock (resultLock);
@@ -535,15 +603,16 @@ void ShizukuDocumentController::startRender()
     }
     if (correctionJob != nullptr)
     {
-        correctionJob->signalJobShouldExit();
+        correctionJob->cancelled = true; // not signalJobShouldExit: the pool drops a job that is still queued without running it
         correctionPending = true; // restarted when the running job finishes
+        updateBusy();
         sendChangeMessage();
         return;
     }
     correctionPending = false;
 
     const auto snapshot = getPlaybackData();
-    std::vector<CorrectionJob::RegionTask> tasks;
+    std::vector<RegionTask> tasks;
     for (const auto& region : vocalRegions)
     {
         const auto it = snapshot->sources.find (region.source);
@@ -554,6 +623,8 @@ void ShizukuDocumentController::startRender()
                            previous != regionRenders.end() ? previous->second : nullptr });
     }
     correctionJob = std::make_unique<CorrectionJob> (*this, automaticCorrection, edited.curve, medianVoicedFrequency (analysis.pitch), std::move (tasks));
+    ++unpublishedJobs;
+    updateBusy();
     jobPool.addJob (correctionJob.get(), false);
     {
         const ScopedLock lock (resultLock);
@@ -672,8 +743,15 @@ void ShizukuDocumentController::startLoadingMissingSources()
 
 void ShizukuDocumentController::timerCallback()
 {
+    lastTimerMs = Time::getMillisecondCounter();
     if (missingSourcesRequested.exchange (false))
         startLoadingMissingSources();
+    if (restoring)
+        continueRestoring();
+    // Test hook for hosts driven by a script: analyse as if the button had been pressed.
+    if (! analysedFromEnvironment && editingDepth == 0 && ! getTracks().empty()
+        && SystemStats::getEnvironmentVariable ("SHIZUKU_TUNE_ARA_ANALYSE_ON_START", {}) == "1")
+        analysedFromEnvironment = startAnalysis().isEmpty();
 
     // Free retired snapshots no renderer holds any more (so the audio thread never frees memory).
     const ScopedLock lock (playbackDataWriteLock);
@@ -732,9 +810,25 @@ void ShizukuDocumentController::handleAsyncUpdate()
                 statusText = analysisJob->errorText.isNotEmpty() ? analysisJob->errorText : String::fromUTF8 (u8"解析を中止しました。");
             }
         }
-        analysisJob.reset();
-        if (analysed)
+        const auto job = std::move (analysisJob);
+        if (analysed && job->targets != nullptr && job->correction.revision == correctionRevision && correctionJob == nullptr)
+        {
+            // Nothing changed meanwhile: the job's own correction is the current one.
+            references = job->correction.references; // with the alignments found
+            latestReferenceTargets = job->targets;
+            {
+                const ScopedLock lock (resultLock);
+                automaticCorrection = job->automaticCurve;
+                automaticTargets = job->automaticNotes;
+                latestCorrection = job->edited.curve;
+                latestTargets = job->edited.notes;
+            }
+            adoptRenders (job->renders, *job->edited.curve);
+        }
+        else if (analysed)
+        {
             startCorrection();
+        }
     }
 
     if (correctionJob != nullptr && correctionJob->finished)
@@ -742,39 +836,61 @@ void ShizukuDocumentController::handleAsyncUpdate()
         jobPool.waitForJobToFinish (correctionJob.get(), -1);
         if (! correctionPending)
         {
-            std::set<const ARAPlaybackRegion*> currentRegions;
-            for (const auto& region : vocalRegions)
-                currentRegions.insert (region.region);
-            const auto results = correctionJob->results;
-            regionRenders.clear();
-            for (const auto& result : results)
-                if (currentRegions.count (result.region) != 0)
-                    regionRenders[result.region] = result.layered;
-            updatePlaybackData ([&] (PlaybackData& data)
-                                {
-                                    data.corrected.clear();
-                                    for (const auto& result : results)
-                                        if (currentRegions.count (result.region) != 0)
-                                            data.corrected[result.region] = result.audio;
-                                });
-            size_t numCorrected = 0, numEdited = 0;
-            for (const auto& note : correctionJob->curve->notes)
-            {
-                numCorrected += note.corrected ? 1 : 0;
-                numEdited += note.edited ? 1 : 0;
-            }
-            const ScopedLock lock (resultLock);
-            statusText = String ((int) numCorrected) + " / " + String ((int) correctionJob->curve->notes.size())
-                         + String::fromUTF8 (u8" 音を補正（強さ ") + String (roundToInt (correctionSettings.strength * 100.0)) + String::fromUTF8 (u8"%、しきい値 ")
-                         + String (roundToInt (correctionSettings.thresholdCents)) + String::fromUTF8 (u8" セント）");
-            if (numEdited > 0)
-                statusText << String::fromUTF8 (u8"、手直し ") << (int) numEdited << String::fromUTF8 (u8" 音");
+            adoptRenders (correctionJob->results, *correctionJob->curve);
         }
         correctionJob.reset();
         if (correctionPending)
             startRender();
     }
+    updateBusy();
     sendChangeMessage();
+}
+
+void ShizukuDocumentController::publishCorrected (const std::vector<RegionResult>& results)
+{
+    updatePlaybackData ([&] (PlaybackData& data)
+                        {
+                            data.corrected.clear();
+                            for (const auto& result : results)
+                                if (publishableRegions.count (result.region) != 0)
+                                    data.corrected[result.region] = result.audio;
+                        });
+}
+
+void ShizukuDocumentController::adoptRenders (const std::vector<RegionResult>& results, const CorrectionCurve& curve)
+{
+    regionRenders.clear();
+    for (const auto& result : results)
+        if (std::any_of (vocalRegions.begin(), vocalRegions.end(), [&result] (const VocalRegion& region) { return region.region == result.region; }))
+            regionRenders[result.region] = result.layered;
+    size_t numCorrected = 0, numEdited = 0;
+    for (const auto& note : curve.notes)
+    {
+        numCorrected += note.corrected ? 1 : 0;
+        numEdited += note.edited ? 1 : 0;
+    }
+    const ScopedLock lock (resultLock);
+    statusText = String ((int) numCorrected) + " / " + String ((int) curve.notes.size())
+                 + String::fromUTF8 (u8" 音を補正（強さ ") + String (roundToInt (correctionSettings.strength * 100.0)) + String::fromUTF8 (u8"%、しきい値 ")
+                 + String (roundToInt (correctionSettings.thresholdCents)) + String::fromUTF8 (u8" セント）");
+    if (numEdited > 0)
+        statusText << String::fromUTF8 (u8"、手直し ") << (int) numEdited << String::fromUTF8 (u8" 音");
+}
+
+void ShizukuDocumentController::updateBusy()
+{
+    needsMessageThread = restoring || correctionPending
+                         || (analysisJob != nullptr && analysisJob->correction.revision != correctionRevision);
+}
+
+void ShizukuDocumentController::waitForCorrection() const
+{
+    constexpr uint32 messageThreadTimeoutMs = 2000;
+    if (MessageManager::existsAndIsCurrentThread())
+        return;
+    while (unpublishedJobs.load() > 0
+           || (needsMessageThread.load() && Time::getMillisecondCounter() - lastTimerMs.load() < messageThreadTimeoutMs))
+        Thread::sleep (5);
 }
 
 String ShizukuDocumentController::getStatusText() const
@@ -804,14 +920,18 @@ std::shared_ptr<const std::vector<NoteWithKey>> ShizukuDocumentController::getLa
 //==============================================================================
 void ShizukuDocumentController::willBeginEditing (ARADocument*)
 {
+    ++editingDepth;
     processBlockLock.enterWrite();
 }
 
 void ShizukuDocumentController::didEndEditing (ARADocument*)
 {
     processBlockLock.exitWrite();
+    --editingDepth;
     chooseDefaultTracks();
     missingSourcesRequested = true;
+    if (restoring)
+        continueRestoring(); // at once: a bounce may start before the first timer callback
     sendChangeMessage();
 }
 
@@ -850,7 +970,11 @@ void ShizukuDocumentController::willDestroyAudioSource (ARAAudioSource* source)
 void ShizukuDocumentController::willDestroyPlaybackRegion (ARAPlaybackRegion* region)
 {
     regionRenders.erase (region);
-    updatePlaybackData ([region] (PlaybackData& data) { data.corrected.erase (region); });
+    updatePlaybackData ([this, region] (PlaybackData& data)
+                        {
+                            publishableRegions.erase (region);
+                            data.corrected.erase (region);
+                        });
     vocalRegions.erase (std::remove_if (vocalRegions.begin(), vocalRegions.end(),
                                         [region] (const VocalRegion& entry) { return entry.region == region; }),
                         vocalRegions.end());
@@ -861,30 +985,139 @@ ARAPlaybackRenderer* ShizukuDocumentController::doCreatePlaybackRenderer() noexc
     return new ShizukuPlaybackRenderer (getDocumentController(), *this);
 }
 
-// The archive holds the hand edits (NoteEdits JSON, playback time); the analysis is run again on demand.
-bool ShizukuDocumentController::doRestoreObjectsFromStream (ARAInputStream& input, const ARARestoreObjectsFilter*) noexcept
+//==============================================================================
+String ShizukuDocumentController::stateToJson()
 {
-    const auto text = input.readEntireStreamAsString();
-    if (input.failed())
-        return false;
+    const auto tracks = getTracks();
+    const auto describe = [&tracks] (ARARegionSequence* track) -> var
+    {
+        const auto it = std::find (tracks.begin(), tracks.end(), track);
+        if (it == tracks.end())
+            return {};
+        auto object = std::make_unique<DynamicObject>();
+        object->setProperty ("index", (int) (it - tracks.begin()));
+        object->setProperty ("name", getTrackName (*track));
+        return var (object.release());
+    };
+    auto object = std::make_unique<DynamicObject>();
+    object->setProperty ("format", stateFormat);
+    object->setProperty ("formatVersion", 1);
+    object->setProperty ("strength", correctionSettings.strength);
+    object->setProperty ("thresholdCents", correctionSettings.thresholdCents);
+    Array<var> paths, choices;
+    for (const auto& path : references.getPaths())
+        paths.add (path);
+    object->setProperty ("references", paths);
+    if (restoring) // saved again before the tracks could be found: keep what the project had
+    {
+        for (const auto* name : { "vocalTrack", "accompanimentTrack", "referenceChoices" })
+            object->setProperty (name, restoredState[name]);
+    }
+    else
+    {
+        object->setProperty ("vocalTrack", describe (vocalTrack));
+        object->setProperty ("accompanimentTrack", describe (accompanimentTrack));
+        for (auto* track : tracks)
+            if (const auto it = referenceChoiceByTrack.find (track); it != referenceChoiceByTrack.end())
+            {
+                auto choice = describe (track);
+                choice.getDynamicObject()->setProperty ("choice", it->second);
+                choices.add (choice);
+            }
+        object->setProperty ("referenceChoices", choices);
+    }
+    object->setProperty ("edits", String::fromUTF8 (toJson (getNoteEdits()).c_str()));
+    return JSON::toString (var (object.release()));
+}
+
+void ShizukuDocumentController::restoreStateFromJson (const String& text)
+{
+    const auto state = JSON::parse (text);
+    const bool complete = state["format"].toString() == stateFormat; // else: hand edits only (written by 0.1)
+    const auto edits = complete ? state["edits"].toString() : text;
     try
     {
-        noteEditHistory.reset (text.trim().isEmpty() ? NoteEditDocument {} : parseNoteEdits (text.toStdString()));
+        noteEditHistory.reset (edits.trim().isEmpty() ? NoteEditDocument {} : parseNoteEdits (edits.toStdString()));
     }
     catch (const std::exception& error)
     {
         araDiagnostic ("could not read the saved hand edits: " + String (error.what()));
         noteEditHistory.reset ({});
     }
-    startRender();
+    restoredState = var();
+    if (complete)
+    {
+        restoredState = state;
+        correctionSettings.strength = state.getProperty ("strength", correctionSettings.strength);
+        correctionSettings.thresholdCents = state.getProperty ("thresholdCents", correctionSettings.thresholdCents);
+        references.clear();
+        latestReferenceTargets.reset();
+        if (const auto* paths = state["references"].getArray())
+            for (const auto& path : *paths)
+                if (const auto error = references.add (File (path.toString())); error.isNotEmpty())
+                    araDiagnostic ("could not read a saved reference: " + error);
+    }
+    restoring = complete || hasNoteEdits (getNoteEdits());
+    lastTimerMs = Time::getMillisecondCounter();
+    updateBusy();
+}
+
+ARARegionSequence* ShizukuDocumentController::findTrack (const var& description)
+{
+    if (! description.isObject())
+        return nullptr;
+    const auto tracks = getTracks();
+    const auto name = description["name"].toString();
+    const int index = description["index"];
+    if (isPositiveAndBelow (index, (int) tracks.size()) && getTrackName (*tracks[(size_t) index]) == name)
+        return tracks[(size_t) index];
+    for (auto* track : tracks)
+        if (getTrackName (*track) == name)
+            return track;
+    return nullptr;
+}
+
+// At the end of the host's editing, then retried from the timer until the host has set up the tracks and lets us read their samples.
+void ShizukuDocumentController::continueRestoring()
+{
+    if (editingDepth > 0 || analysisJob != nullptr || getTracks().empty())
+        return;
+    if (restoredState.isObject())
+    {
+        if (auto* track = findTrack (restoredState["vocalTrack"]))
+            vocalTrack = track;
+        vocalChosenByUser = true;
+        accompanimentTrack = findTrack (restoredState["accompanimentTrack"]);
+        accompanimentChosenByUser = true;
+        if (const auto* choices = restoredState["referenceChoices"].getArray())
+            for (const auto& choice : *choices)
+                if (auto* track = findTrack (choice))
+                    referenceChoiceByTrack[track] = choice["choice"];
+    }
+    if (startAnalysis().isNotEmpty())
+        return;
+    restoring = false;
+    restoredState = var();
+    updateBusy();
+}
+
+bool ShizukuDocumentController::doRestoreObjectsFromStream (ARAInputStream& input, const ARARestoreObjectsFilter* filter) noexcept
+{
+    const auto text = input.readEntireStreamAsString();
+    araDiagnostic ("restore: " + String (text.length()) + " characters, document data: " + String ((int) filter->shouldRestoreDocumentData()));
+    if (input.failed())
+        return false;
+    if (text.trim().isNotEmpty())
+        restoreStateFromJson (text);
     return true;
 }
 
-bool ShizukuDocumentController::doStoreObjectsToStream (ARAOutputStream& output, const ARAStoreObjectsFilter*) noexcept
+bool ShizukuDocumentController::doStoreObjectsToStream (ARAOutputStream& output, const ARAStoreObjectsFilter* filter) noexcept
 {
-    if (! hasNoteEdits (getNoteEdits()))
-        return true;
-    return output.writeText (String::fromUTF8 (toJson (getNoteEdits()).c_str()), false, false, nullptr);
+    const bool used = restoring || analysisJob != nullptr || getLatestResult() != nullptr || hasNoteEdits (getNoteEdits());
+    araDiagnostic ("store: in use: " + String ((int) used) + ", document data: " + String ((int) filter->shouldStoreDocumentData())
+                   + ", modifications: " + String ((int) filter->getAudioModificationsToStore().size()));
+    return ! used || output.writeText (stateToJson(), false, false, nullptr);
 }
 
 } // namespace shizuku
